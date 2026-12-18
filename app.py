@@ -526,6 +526,11 @@ def main():
             print("⏳ 等待续期按钮可用并点击...")
             time.sleep(5) 
 
+            print("🧾 弹窗按钮:", js(sb, """
+                var d = document.querySelector('div[role="dialog"]');
+                if (!d) return 'nodialog';
+                return Array.from(d.querySelectorAll('button')).map(b => b.className + '|' + b.innerText.trim()).join(' ;; ');
+            """, ""))
             modal_button_clicked = False
             try:
                 selector = 'div[role="dialog"] button.btn-primary' 
@@ -535,7 +540,11 @@ def main():
             except Exception as e:
                 print(f"续期按钮点击失败: {e}")
 
-            sb.sleep(5)
+            sb.sleep(8)
+            print("🧾 点击后页面提示:", js(sb, """
+                var els = document.querySelectorAll('.alert, .toast, [role="alert"], div[role="dialog"]');
+                return Array.from(els).map(e => e.innerText.trim().slice(0, 200)).join(' ;; ');
+            """, ""))
             sb.refresh()
             print("⏳ 等待新的过期时间...")
             sb.wait_for_ready_state_complete()
