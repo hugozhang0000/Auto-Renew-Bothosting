@@ -502,6 +502,26 @@ def main():
                 send_telegram_message(format_notification("❌ 续期失败", error="Turnstile 验证未通过"))
                 return
 
+            # 弹窗内 Turnstile 必须拿到弹窗自己的 token 才能点续期
+            # (页面上可能残留登录页的旧 token, 不能用它判断)
+            for _i in range(18):
+                _dlg = js(sb, """
+                    var d = document.querySelector('div[role="dialog"]');
+                    if (!d) return 'nodialog';
+                    var el = d.querySelector('input[name="cf-turnstile-response"]');
+                    if (el && el.value) return 'token';
+                    return d.querySelector('iframe[src*="challenges.cloudflare.com"], .cf-turnstile') ? 'waiting' : 'noturnstile';
+                """, "waiting")
+                if _dlg in ("token", "noturnstile", "nodialog"):
+                    print(f"🛡️ 弹窗验证状态: {_dlg}")
+                    break
+                if _i % 3 == 2:
+                    try:
+                        sb.cdp.click_captcha()
+                    except Exception:
+                        pass
+                time.sleep(5)
+
             # 点击续期按钮
             print("⏳ 等待续期按钮可用并点击...")
             time.sleep(5) 
