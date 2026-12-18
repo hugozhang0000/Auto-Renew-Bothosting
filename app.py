@@ -315,6 +315,9 @@ DATE_RE = r"(\d{4}/\d{1,2}/\d{1,2}|\d{1,2}/\d{1,2}/\d{4})"
 # 获取过期日期
 DATE_RE = r"(\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}|\d{1,2}/\d{1,2}/\d{4}|\d{4}-\d{2}-\d{2})"
 def extract_expiry_date(page_source: str) -> str:
+    cn = re.search(r"(\d{4})年(\d{1,2})月(\d{1,2})日\s*到期", page_source)
+    if cn:
+        return f"{cn.group(1)}/{int(cn.group(2)):02d}/{int(cn.group(3)):02d}"
     patterns = [
         r"[Ee]xpires\s*[:\-]?\s*" + DATE_RE,   # 优先匹配包含 "Expires" 的
         DATE_RE,                                # 兜底匹配
@@ -437,6 +440,7 @@ def main():
         possible_selectors = [
             'type:button("Renew free plan")',
             'button:contains("Renew free plan")',
+            'button:contains("续期")',
             '[class*="btn btn-primary btn-sm"]',
         ]
 
@@ -445,17 +449,25 @@ def main():
                 if sb.is_element_visible(selector):
                     button_text = sb.get_text(selector)
                     # "Renew in HH:MM:SS" / "Renewal cooldown HH:MM:SS" 都表示冷却中, 时间为距可续期的剩余时长
-                    match = re.search(r"(?:Renew in|Renewal cooldown)\s+(\d{1,2}:\d{2}:\d{2})", button_text, re.I)
+                    match = re.search(r"(?:Renew in|Renewal cooldown)\s+(\d{1,2}:\d{2}:\d{2})|(\d{1,2}:\d{2}:\d{2})\s*后可续期", button_text, re.I)
+                    if match and not match.group(1):
+                        match = type("M", (), {"group": lambda self, i=1: match.group(2)})()
                     if match:
                         countdown_text = match.group(1)
                         print(f"⏳ 续期冷却中, 未到续期时间: '{button_text}'")
                         break
-                    elif "Renew" in button_text:
+                    elif "Renew" in button_text or "续期" in button_text:
                         outer_renew_selector = selector
                         print(f"✅ 续期按钮可用: '{button_text}'")
                         break
             except Exception as e:
                 pass
+
+        if not outer_renew_selector and not countdown_text:
+            _m = re.search(r"(\d{1,2}:\d{2}:\d{2})\s*后可续期", page_source)
+            if _m:
+                countdown_text = _m.group(1)
+                print(f"⏳ 续期冷却中(页面文本): {countdown_text}")
 
         # 点击外部续期按钮等待弹窗
         if outer_renew_selector:
@@ -515,7 +527,10 @@ def main():
             except Exception:
                 new_page_text = sb.get_page_source()
             new_expiry = get_expiry_from_dom(sb) or extract_expiry_date(new_page_text)
-            new_match = re.search(r"(?:Renewal cooldown|Renew in)\s+(\d{1,2}:\d{2}:\d{2})", new_page_text)
+            new_match = re.search(r"(?:Renewal cooldown|Renew in)\s+(\d{1,2}:\d{2}:\d{2})|(\d{1,2}:\d{2}:\d{2})\s*后可续期", new_page_text)
+            if new_match and not new_match.group(1):
+                _g = new_match.group(2)
+                new_match = type("M", (), {"group": lambda self, i=1: _g})()
             if new_match:
                 new_countdown = new_match.group(1)
                 print(f"✅ 续期成功！新的倒计时: {new_countdown}")
@@ -551,14 +566,8 @@ def main():
         else:
             if countdown_text:
                 friendly = format_countdown(countdown_text)
-                print(f"⏳ 未到续期时间，倒计时: {countdown_text} ({friendly})")
-                send_telegram_message(
-                    format_notification(
-                        "⏳ 未到续期时间",
-                        extra=f"⏱️ 可续期时间: {friendly}后",
-                        expiry_date=current_expiry or "（未获取到）"
-                    )
-                )
+                # 冷却中是正常状态，每 6 小时检查一次，不发 Telegram 避免刷屏（含夜间）
+                print(f"⏳ 未到续期时间，倒计时: {countdown_text} ({friendly})，冷却中不通知")
             else:
                 print("ℹ️ 未找到续期按钮或倒计时，状态未知")
                 send_telegram_message(
